@@ -3,16 +3,25 @@ import sqlite3
 from pathlib import Path
 
 
+DEFAULT_DB_PATH = (
+    Path(__file__).resolve().parent
+    / "jarvis_memory.db"
+)
+
+
 class PerformanceStore:
 
-    def __init__(self):
+    def __init__(self, db_path=None):
 
-        database_path = (
-            Path(__file__).resolve().parent
-            / "jarvis_memory.db"
+        # db_path lets tests use ":memory:" or a temporary file.
+        # With no argument the real J.A.R.V.I.S database is used.
+        self.db_path = (
+            DEFAULT_DB_PATH
+            if db_path is None
+            else db_path
         )
 
-        self.connection = sqlite3.connect(database_path)
+        self.connection = sqlite3.connect(self.db_path)
 
         self.connection.execute("""
             CREATE TABLE IF NOT EXISTS provider_performance (

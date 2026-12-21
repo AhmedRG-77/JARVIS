@@ -10,7 +10,11 @@ logger = get_logger("ModelRouter")
 
 class ModelRouter:
 
-    def __init__(self):
+    def __init__(
+        self,
+        performance_store=None,
+        allow_test_providers=False
+    ):
 
         self.providers = {}
         self.performance = {}
@@ -18,11 +22,34 @@ class ModelRouter:
         self.base_cooldown = 15
         self.max_cooldown = 120
 
-        self.performance_store = PerformanceStore()
+        self.allow_test_providers = allow_test_providers
+
+        # Tests inject a PerformanceStore that uses a temporary
+        # database. With no argument the real store is used.
+        self.performance_store = (
+            performance_store
+            if performance_store is not None
+            else PerformanceStore()
+        )
 
         logger.info("Model Router initialized.")
 
     def register_provider(self, name, provider, priority=1):
+
+        if (
+            getattr(provider, "is_test_only", False)
+            and not self.allow_test_providers
+        ):
+
+            logger.error(
+                "Refused to register test-only provider: %s",
+                name
+            )
+
+            raise ValueError(
+                f"Provider '{name}' is test-only and cannot be "
+                "registered on a production ModelRouter."
+            )
 
         self.providers[name] = {
             "provider": provider,
