@@ -1,2 +1,2 @@
-python-dotenv
-google-genai
+python-dotenv==1.2.4
+google-genai==3.12.0

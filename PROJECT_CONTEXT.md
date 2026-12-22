@@ -60,7 +60,8 @@ The project currently uses a modular architecture.
 - providers.py: Defines `BaseProvider` (with `is_test_only = False`) and production provider implementations (`GeminiProvider`). Test-only doubles live in `core/tests/fakes.py`.
 - model_router.py: Selects providers using recent-failure scoring and decay, handles failures and exponential cooldowns, isolates test-only providers, and persists lifetime performance statistics.
 - health_monitor.py: Reports provider health using `ModelRouter.get_provider_state()` as the single source of truth, including `recent_failure_score`.
-- router.py: Connects the assistant components, registers production providers (`Gemini AI`), formats health reports (including `recent_failure_score`), and processes commands.
+- errors.py: Defines provider error types and turns failures into clear user messages.
+- router.py: Connects the assistant components, registers production providers (`Gemini AI`, `Gemini Fallback`), formats health reports (including `recent_failure_score`), and processes commands.
 - logger.py: Handles application logging.
 - tests/: Isolated `unittest` suite using `FakeProvider` (`is_test_only = True`), `FakeClock`, in-memory `PerformanceStore(":memory:")`, mocks, and `real_db_guard.py` SHA-256 verification.
 
@@ -100,7 +101,7 @@ The following features have been implemented and tested:
 ## 6. Current AI Providers
 
 ### Gemini AI
-- Main and currently only registered production AI provider (`priority=10`).
+- Main production AI provider (`priority=10`).
 - Uses Google Gen AI SDK.
 - Connected through `GeminiProvider`.
 
@@ -129,7 +130,7 @@ The `ModelRouter` currently:
 
 - Gemini response time was previously around 81 seconds in one successful test.
 - Timeout handling needs improvement.
-- `Gemini AI` is currently the only registered production provider; no backup or local AI model is integrated yet.
+- `Gemini Fallback` (a second Gemini model, `priority=5`, same API key) answers when `Gemini AI` fails; no local AI model is integrated yet.
 - Future improvement: `JarvisRouter.process()` currently persists the returned string to conversation memory even when all providers fail (`"All AI providers are currently unavailable."`).
 - Memory currently stores conversation history but does not implement intelligent long-term memory.
 - Voice features are not implemented.

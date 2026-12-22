@@ -1,5 +1,9 @@
 
+import re
+
+from config import GEMINI_FALLBACK_MODEL
 from core.brain import JarvisBrain
+from core.errors import ProvidersUnavailableError, describe_failure
 from core.model_router import ModelRouter
 from core.providers import GeminiProvider
 from core.health_monitor import HealthMonitor
@@ -8,6 +12,26 @@ from database.memory import MemoryManager
 
 
 logger = get_logger("JarvisRouter")
+
+# Older versions saved this as if it were a reply.
+LEGACY_ERROR_REPLY = "All AI providers are currently unavailable."
+
+
+def completed_turns(messages):
+    """Keep only questions that got a real reply, as user/assistant pairs."""
+
+    turns = []
+
+    for question, reply in zip(messages, messages[1:]):
+
+        if (
+            question[0] == "user"
+            and reply[0] == "assistant"
+            and reply[1] != LEGACY_ERROR_REPLY
+        ):
+            turns += [question, reply]
+
+    return turns
 
 
 class JarvisRouter:
@@ -25,6 +49,12 @@ class JarvisRouter:
             "Gemini AI",
             GeminiProvider(self.brain),
             priority=10
+        )
+
+        self.model_router.register_provider(
+            "Gemini Fallback",
+            GeminiProvider(self.brain, model=GEMINI_FALLBACK_MODEL),
+            priority=5
         )
 
         self.health_monitor = HealthMonitor(
@@ -104,20 +134,25 @@ class JarvisRouter:
 
         try:
 
-            self.memory.save_message("user", command)
-
-            history = self.memory.get_recent_messages(limit=10)
-
-            previous_history = history[:-1]
-
-            response = self.model_router.ask(
-                command,
-                previous_history
+            history = completed_turns(
+                self.memory.get_recent_messages(limit=10)
             )
 
+            response = self.model_router.request(command, history)
+
+            # Saved only after a real reply, so failures never become
+            # part of the conversation sent to the model.
+            self.memory.save_message("user", command)
             self.memory.save_message("assistant", response)
 
             return response
+
+        except ProvidersUnavailableError as error:
+
+            return describe_failure(
+                error,
+                arabic=bool(re.search(r"[\u0600-\u06FF]", command))
+            )
 
         except Exception:
 

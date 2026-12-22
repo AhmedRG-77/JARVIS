@@ -60,7 +60,10 @@ class ProductionRouterTests(unittest.TestCase):
         router, _, _, _ = self.make_router()
 
         self.assertFalse(router.model_router.allow_test_providers)
-        self.assertEqual(list(router.model_router.providers), ["Gemini AI"])
+        self.assertEqual(
+            list(router.model_router.providers),
+            ["Gemini AI", "Gemini Fallback"]
+        )
         self.assertNotIn("Backup AI", router.model_router.providers)
 
         for name, entry in router.model_router.providers.items():

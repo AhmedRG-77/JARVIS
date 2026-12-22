@@ -99,6 +99,8 @@ pip install -r requirements.txt
 GEMINI_API_KEY=your_api_key_here
 ```
 
+Optional settings: `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` and `GEMINI_TIMEOUT_SECONDS`.
+
 Never publish your API key or share your `.env` file.
 
 ## Running J.A.R.V.I.S
@@ -123,7 +125,7 @@ J.A.R.V.I.S is an experimental project under active development.
 
 The current version includes a working terminal-based assistant, Gemini integration, provider routing with recent-failure scoring and decay, production/test provider isolation, health monitoring, SQLite storage, logging, and an isolated automated test suite.
 
-`Gemini AI` is currently the only registered production AI provider. The previous fake `TestProvider` backup has been removed; local AI (e.g., Ollama) is not yet integrated.
+`Gemini AI` is the main production provider, and `Gemini Fallback` (another Gemini model, using the same API key) answers when it fails. The previous fake `TestProvider` backup has been removed; local AI (e.g., Ollama) is not yet integrated.
 
 ## Planned Features
 
