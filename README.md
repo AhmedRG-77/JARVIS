@@ -9,15 +9,15 @@ J.A.R.V.I.S is a personal AI assistant project built with Python. Its goal is to
 
 - AI conversation using Google Gemini.
 - Arabic and English interaction.
-- Multiple AI provider architecture.
-- Automatic provider selection.
-- Fallback provider mechanism.
-- Provider health monitoring.
+- Multiple AI provider architecture with strict production/test provider isolation (`is_test_only`).
+- Recent-failure scoring with time decay and automatic provider selection (health tier, priority, then response speed).
+- Fallback provider mechanism and exponential cooldown handling.
+- Provider health monitoring aligned with router selection (including `recent_failure_score`).
 - Response time tracking.
-- Persistent provider performance storage using SQLite.
+- Persistent lifetime provider performance storage using SQLite (recent failure state is memory-only).
 - Conversation history storage.
 - Application logging.
-- Basic automated tests for core components.
+- Isolated automated `unittest` suite under `core/tests/` with real-database SHA-256 guard.
 
 ## Technology Stack
 
@@ -41,6 +41,17 @@ JARVIS/
 │   ├── providers.py
 │   ├── router.py
 │   └── tests/
+│       ├── __init__.py
+│       ├── fakes.py
+│       ├── real_db_guard.py
+│       ├── router_case.py
+│       ├── test_health_status.py
+│       ├── test_performance_store.py
+│       ├── test_provider_selection.py
+│       ├── test_router_production.py
+│       ├── test_router_restart_behavior.py
+│       ├── test_test_provider_isolation.py
+│       └── test_zz_real_database_untouched.py
 ├── database/
 │   ├── memory.py
 │   └── performance.py
@@ -98,13 +109,21 @@ python main.py
 
 Type `exit` to shut down the application.
 
+## Running Tests
+
+```bash
+python -m unittest discover -s core/tests -v
+```
+
+The test suite uses mocks, `FakeProvider` (`is_test_only = True`), `FakeClock`, and in-memory SQLite (`":memory:"`). Logging is disabled during test runs and `core/tests/real_db_guard.py` verifies `database/jarvis_memory.db` remains byte-for-byte unchanged.
+
 ## Current Development Status
 
 J.A.R.V.I.S is an experimental project under active development.
 
-The current version includes a working terminal-based assistant, Gemini integration, provider routing, health monitoring, SQLite storage, and logging.
+The current version includes a working terminal-based assistant, Gemini integration, provider routing with recent-failure scoring and decay, production/test provider isolation, health monitoring, SQLite storage, logging, and an isolated automated test suite.
 
-The backup provider is currently a test provider and is not a fully functional AI model.
+`Gemini AI` is currently the only registered production AI provider. The previous fake `TestProvider` backup has been removed; local AI (e.g., Ollama) is not yet integrated.
 
 ## Planned Features
 

@@ -1,7 +1,7 @@
 
 from core.brain import JarvisBrain
 from core.model_router import ModelRouter
-from core.providers import GeminiProvider, TestProvider
+from core.providers import GeminiProvider
 from core.health_monitor import HealthMonitor
 from core.logger import get_logger
 from database.memory import MemoryManager
@@ -25,12 +25,6 @@ class JarvisRouter:
             "Gemini AI",
             GeminiProvider(self.brain),
             priority=10
-        )
-
-        self.model_router.register_provider(
-            "Backup AI",
-            TestProvider("Backup AI"),
-            priority=5
         )
 
         self.health_monitor = HealthMonitor(
@@ -78,6 +72,11 @@ class JarvisRouter:
             lines.append(
                 "Cooldown remaining: "
                 f"{stats['cooldown_remaining']:.2f} seconds"
+            )
+
+            lines.append(
+                "Recent failure score: "
+                f"{stats['recent_failure_score']:.2f}"
             )
 
         lines.append(

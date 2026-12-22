@@ -1,6 +1,26 @@
 from core.providers import BaseProvider
 
 
+class FakeClock:
+    """A clock the test controls. Pass it as ModelRouter(clock=...).
+
+    It starts well above zero because the router uses 0 to mean
+    "no cooldown".
+    """
+
+    def __init__(self, start=1000.0):
+
+        self.now = start
+
+    def __call__(self):
+
+        return self.now
+
+    def advance(self, seconds):
+
+        self.now += seconds
+
+
 class FakeProvider(BaseProvider):
     """A scripted provider for tests. Never use it in production code.
 

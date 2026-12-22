@@ -57,11 +57,12 @@ The project currently uses a modular architecture.
 
 - brain.py: Connects J.A.R.V.I.S to Google Gemini.
 - personality.py: Defines the assistant personality and system instructions.
-- providers.py: Defines the AI provider interface and implementations.
-- model_router.py: Selects providers, handles failures, and tracks performance.
-- health_monitor.py: Monitors provider health.
-- router.py: Connects the assistant components and processes commands.
+- providers.py: Defines `BaseProvider` (with `is_test_only = False`) and production provider implementations (`GeminiProvider`). Test-only doubles live in `core/tests/fakes.py`.
+- model_router.py: Selects providers using recent-failure scoring and decay, handles failures and exponential cooldowns, isolates test-only providers, and persists lifetime performance statistics.
+- health_monitor.py: Reports provider health using `ModelRouter.get_provider_state()` as the single source of truth, including `recent_failure_score`.
+- router.py: Connects the assistant components, registers production providers (`Gemini AI`), formats health reports (including `recent_failure_score`), and processes commands.
 - logger.py: Handles application logging.
+- tests/: Isolated `unittest` suite using `FakeProvider` (`is_test_only = True`), `FakeClock`, in-memory `PerformanceStore(":memory:")`, mocks, and `real_db_guard.py` SHA-256 verification.
 
 ### Database
 
@@ -85,50 +86,56 @@ The following features have been implemented and tested:
 4. Provider registration and priorities.
 5. Automatic provider selection.
 6. Failure handling and fallback.
-7. Exponential cooldown after provider failures.
-8. Provider performance tracking.
-9. Health monitoring.
-10. SQLite persistent performance storage.
-11. Conversation history storage.
-12. Application logging.
-13. Basic command-line interface.
-14. Automated tests for provider selection, recovery, and health monitoring.
+7. Exponential cooldown after provider failures (15s base, 120s max).
+8. Recent-failure scoring with time decay (`FAILURE_ALPHA = 0.3`, `DECAY_HALF_LIFE = 300s`, `DEGRADED_THRESHOLD = 0.4`).
+9. Separation of persisted lifetime statistics from memory-only temporary failure state.
+10. Production/test provider isolation (`is_test_only` guard in `ModelRouter`).
+11. Health monitoring aligned with router selection (including `recent_failure_score` in both `HealthMonitor` and `JarvisRouter.get_health_report()`).
+12. SQLite persistent performance storage with dependency injection for testing.
+13. Conversation history storage.
+14. Application logging.
+15. Basic command-line interface.
+16. Isolated automated `unittest` suite under `core/tests/` with SHA-256 real-database protection.
 
 ## 6. Current AI Providers
 
 ### Gemini AI
-- Main cloud AI provider.
+- Main and currently only registered production AI provider (`priority=10`).
 - Uses Google Gen AI SDK.
-- Connected through GeminiProvider.
+- Connected through `GeminiProvider`.
 
-### Backup AI
-- Currently a TestProvider.
-- Returns a fixed test response.
-- It is NOT a real AI model.
-
-Do not describe the backup provider as a fully functional AI assistant.
+### Test Providers
+- `TestProvider` has been removed from `core/providers.py`, and `"Backup AI"` is no longer registered in `core/router.py`.
+- `FakeProvider` (`core/tests/fakes.py`) is marked `is_test_only = True` and exists exclusively for automated testing.
+- No local/backup AI model (such as Ollama) is integrated yet.
 
 ## 7. Current Model Router
 
-The ModelRouter currently:
-- Registers multiple providers.
-- Tracks success and failure counts.
-- Tracks average response time.
-- Selects providers based on performance and priority.
-- Applies cooldown after failures.
-- Saves performance data in SQLite.
+The `ModelRouter` currently:
+- Registers production providers and refuses `is_test_only` providers unless `allow_test_providers=True`.
+- Supports dependency injection for `performance_store`, `allow_test_providers`, and `clock`.
+- Computes a decayed recent failure score in memory (`FAILURE_ALPHA = 0.3`, `DECAY_HALF_LIFE = 300` seconds, `DEGRADED_THRESHOLD = 0.4`).
+- Selects providers in order:
+  1. Health tier (healthy beats degraded; degraded is still used as fallback if no healthy provider is available and not in cooldown).
+  2. Priority (higher first).
+  3. Average response time (faster first).
+- Applies exponential cooldown after failures (`base_cooldown = 15s`, `max_cooldown = 120s`).
+- Persists lifetime `success_count`, `failure_count`, and `average_response_time` in SQLite. The `consecutive_failures` column is kept only for schema compatibility and is always written as `0`.
+- Keeps `consecutive_failures`, `failure_score`, `score_updated_at`, and `next_retry_time` in memory only so restarts begin cleanly.
+- Exposes `get_provider_state()`, `get_failure_score()`, and `get_cooldown_remaining()` so `HealthMonitor` and provider selection always agree.
 - Attempts another available provider when one fails.
 
 ## 8. Known Limitations
 
 - Gemini response time was previously around 81 seconds in one successful test.
 - Timeout handling needs improvement.
-- The backup provider is only a test implementation.
+- `Gemini AI` is currently the only registered production provider; no backup or local AI model is integrated yet.
+- Future improvement: `JarvisRouter.process()` currently persists the returned string to conversation memory even when all providers fail (`"All AI providers are currently unavailable."`).
 - Memory currently stores conversation history but does not implement intelligent long-term memory.
 - Voice features are not implemented.
 - Desktop automation is not implemented.
 - Graphical interface is not implemented.
-- Local AI integration is not implemented.
+- Local AI integration (e.g., Ollama) is not implemented.
 
 ## 9. Planned Development Roadmap
 
@@ -198,15 +205,12 @@ When continuing this project:
 
 ## 11. Current Development Position
 
-The project has completed its initial core infrastructure.
+The project has completed its core routing, health monitoring, provider isolation, and automated test hardening (Batches A, B, and C).
 
 The current focus is:
-- Preparing the repository for collaboration.
-- Improving project documentation.
-- Making the project portable.
-- Planning local AI integration.
-
-The next recommended development task is to finish documentation and verify that the project can be installed and launched from a clean environment.
+- Reviewing and committing Batches B and C.
+- Planning and implementing future improvements (such as avoiding saving unavailable-provider error strings to conversation memory).
+- Evaluating local AI integration (e.g., Ollama) as a real secondary provider.
 
 ## 12. Repository
 

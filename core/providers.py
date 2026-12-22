@@ -18,16 +18,3 @@ class GeminiProvider(BaseProvider):
 
     def ask(self, message, history=None):
         return self.brain.ask(message, history)
-
-
-class TestProvider(BaseProvider):
-
-    def __init__(self, name="Test AI"):
-        self.name = name
-
-    def ask(self, message, history=None):
-        return (
-            f"[{self.name}] "
-            f"تم استلام رسالتك بنجاح. "
-            f"هذا رد تجريبي لاختبار نظام تعدد النماذج."
-        )

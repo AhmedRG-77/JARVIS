@@ -8,12 +8,50 @@ from database.performance import PerformanceStore
 logger = get_logger("ModelRouter")
 
 
+# ---------------------------------------------------------------------
+# Recent-performance scoring
+#
+# Provider health is judged by a recent failure score between 0 and 1,
+# not by lifetime success/failure counts:
+#
+#   * every failure raises the score and every success lowers it
+#   * the score also halves every DECAY_HALF_LIFE seconds, even when the
+#     provider is not being used, so a provider that failed in the past
+#     can always earn its place back
+#
+# Provider selection order:
+#   1. health tier (score below DEGRADED_THRESHOLD beats degraded)
+#   2. priority (higher first)
+#   3. average response time (faster first)
+# A degraded provider is only ranked lower. It is still selected when
+# no healthy provider is available and it is not in cooldown.
+#
+# IMPORTANT: the recent failure score and the active consecutive-failure
+# counter live in memory only. Restarting J.A.R.V.I.S resets both.
+# The lifetime counters (success_count, failure_count) and
+# average_response_time are still saved in SQLite and shown in reports.
+# The lifetime counters no longer affect provider selection or health
+# status, and average_response_time is only used as the last tie-break
+# between otherwise equal providers.
+#
+# The SQLite table keeps its consecutive_failures column so existing
+# databases stay compatible, but it is never used to store the active
+# counter: _save_stats() always writes 0 there, and register_provider()
+# ignores whatever an older version left in it.
+# ---------------------------------------------------------------------
+
+FAILURE_ALPHA = 0.3
+DECAY_HALF_LIFE = 300
+DEGRADED_THRESHOLD = 0.4
+
+
 class ModelRouter:
 
     def __init__(
         self,
         performance_store=None,
-        allow_test_providers=False
+        allow_test_providers=False,
+        clock=time.monotonic
     ):
 
         self.providers = {}
@@ -22,7 +60,14 @@ class ModelRouter:
         self.base_cooldown = 15
         self.max_cooldown = 120
 
+        self.failure_alpha = FAILURE_ALPHA
+        self.decay_half_life = DECAY_HALF_LIFE
+        self.degraded_threshold = DEGRADED_THRESHOLD
+
         self.allow_test_providers = allow_test_providers
+
+        # Tests pass a fake clock so time-based behavior is deterministic.
+        self.clock = clock
 
         # Tests inject a PerformanceStore that uses a temporary
         # database. With no argument the real store is used.
@@ -81,7 +126,14 @@ class ModelRouter:
                 name
             )
 
-        self.performance[name]["next_retry_time"] = 0
+        stats = self.performance[name]
+
+        # Recent state is memory-only: every session starts clean, even
+        # if the previous session ended while the provider was failing.
+        stats["consecutive_failures"] = 0
+        stats["next_retry_time"] = 0
+        stats["failure_score"] = 0.0
+        stats["score_updated_at"] = self.clock()
 
         logger.info(
             "Provider registered: %s | Priority: %s",
@@ -89,10 +141,84 @@ class ModelRouter:
             priority
         )
 
+    def _save_stats(self, name, stats):
+
+        # Persist only the lifetime values. The active consecutive-failure
+        # counter is memory-only, so the compatibility column always gets 0.
+        self.performance_store.save_stats(
+            name,
+            {
+                "average_response_time": stats["average_response_time"],
+                "success_count": stats["success_count"],
+                "failure_count": stats["failure_count"],
+                "consecutive_failures": 0
+            }
+        )
+
+    def _decayed_score(self, stats, now):
+
+        elapsed = max(0, now - stats["score_updated_at"])
+
+        return stats["failure_score"] * 0.5 ** (
+            elapsed / self.decay_half_life
+        )
+
+    def _record_outcome(self, stats, failed, now):
+
+        decayed = self._decayed_score(stats, now)
+        outcome = 1.0 if failed else 0.0
+
+        stats["failure_score"] = (
+            decayed * (1 - self.failure_alpha)
+            + self.failure_alpha * outcome
+        )
+        stats["score_updated_at"] = now
+
+    def get_failure_score(self, name, now=None):
+
+        now = self.clock() if now is None else now
+
+        return self._decayed_score(self.performance[name], now)
+
+    def get_cooldown_remaining(self, name, now=None):
+
+        now = self.clock() if now is None else now
+
+        return max(
+            0,
+            self.performance[name]["next_retry_time"] - now
+        )
+
+    def get_provider_state(self, name):
+
+        # Single source of truth for health. HealthMonitor reads this,
+        # so provider selection and health reports cannot disagree.
+
+        if name not in self.providers:
+            return "Unknown"
+
+        stats = self.performance[name]
+        now = self.clock()
+
+        if self.get_cooldown_remaining(name, now) > 0:
+            return "Offline"
+
+        total_requests = (
+            stats["success_count"] + stats["failure_count"]
+        )
+
+        if total_requests == 0:
+            return "Unknown"
+
+        if self.get_failure_score(name, now) >= self.degraded_threshold:
+            return "Degraded"
+
+        return "Healthy"
+
     def get_best_provider(self, excluded=None):
 
         excluded = excluded or set()
-        current_time = time.monotonic()
+        now = self.clock()
 
         available = [
             (name, data)
@@ -100,7 +226,7 @@ class ModelRouter:
             if (
                 name not in excluded
                 and self.performance[name]["next_retry_time"]
-                <= current_time
+                <= now
             )
         ]
 
@@ -112,29 +238,15 @@ class ModelRouter:
             name, data = item
             stats = self.performance[name]
 
-            success_count = stats["success_count"]
-            failure_count = stats["failure_count"]
-
-            total_requests = success_count + failure_count
-
-            failure_rate = (
-                failure_count / total_requests
-                if total_requests > 0
-                else 0
+            degraded = (
+                self.get_failure_score(name, now)
+                >= self.degraded_threshold
             )
-
-            untested_penalty = (
-                1 if success_count == 0 else 0
-            )
-
-            speed = stats["average_response_time"]
-            priority = data["priority"]
 
             return (
-                failure_rate,
-                untested_penalty,
-                speed,
-                -priority
+                1 if degraded else 0,
+                -data["priority"],
+                stats["average_response_time"]
             )
 
         available.sort(key=score)
@@ -181,10 +293,9 @@ class ModelRouter:
                 stats["consecutive_failures"] = 0
                 stats["next_retry_time"] = 0
 
-                self.performance_store.save_stats(
-                    provider_name,
-                    stats
-                )
+                self._record_outcome(stats, False, self.clock())
+
+                self._save_stats(provider_name, stats)
 
                 logger.info(
                     "Provider %s succeeded in %.4f seconds.",
@@ -196,6 +307,8 @@ class ModelRouter:
 
             except Exception as error:
 
+                now = self.clock()
+
                 stats["failure_count"] += 1
                 stats["consecutive_failures"] += 1
 
@@ -205,14 +318,11 @@ class ModelRouter:
                     self.max_cooldown
                 )
 
-                stats["next_retry_time"] = (
-                    time.monotonic() + cooldown
-                )
+                stats["next_retry_time"] = now + cooldown
 
-                self.performance_store.save_stats(
-                    provider_name,
-                    stats
-                )
+                self._record_outcome(stats, True, now)
+
+                self._save_stats(provider_name, stats)
 
                 logger.error(
                     "Provider %s failed: %s: %s",

@@ -1,7 +1,4 @@
 
-import time
-
-
 class HealthMonitor:
 
     def __init__(self, model_router):
@@ -9,35 +6,9 @@ class HealthMonitor:
 
     def get_provider_status(self, name):
 
-        if name not in self.model_router.providers:
-            return "Unknown"
-
-        stats = self.model_router.performance[name]
-
-        current_time = time.monotonic()
-
-        # Check cooldown
-        if stats["next_retry_time"] > current_time:
-            return "Offline"
-
-        success_count = stats["success_count"]
-        failure_count = stats["failure_count"]
-
-        total_requests = success_count + failure_count
-
-        # No performance history
-        if total_requests == 0:
-            return "Unknown"
-
-        failure_rate = failure_count / total_requests
-
-        if failure_rate >= 0.5:
-            return "Offline"
-
-        if failure_rate >= 0.2:
-            return "Degraded"
-
-        return "Healthy"
+        # The router owns the health rules, so provider selection and
+        # this monitor always agree.
+        return self.model_router.get_provider_state(name)
 
     def get_provider_report(self):
 
@@ -45,23 +16,19 @@ class HealthMonitor:
 
         for name, stats in self.model_router.performance.items():
 
-            status = self.get_provider_status(name)
-
-            current_time = time.monotonic()
-
-            remaining_cooldown = max(
-                0,
-                stats["next_retry_time"] - current_time
-            )
-
             report[name] = {
-                "status": status,
+                "status": self.get_provider_status(name),
                 "success_count": stats["success_count"],
                 "failure_count": stats["failure_count"],
                 "average_response_time": (
                     stats["average_response_time"]
                 ),
-                "cooldown_remaining": remaining_cooldown
+                "cooldown_remaining": (
+                    self.model_router.get_cooldown_remaining(name)
+                ),
+                "recent_failure_score": (
+                    self.model_router.get_failure_score(name)
+                )
             }
 
         return report
@@ -95,6 +62,9 @@ class HealthMonitor:
                 f"{stats['cooldown_remaining']:.2f} seconds"
             )
 
+            print(
+                "Recent failure score: "
+                f"{stats['recent_failure_score']:.2f}"
+            )
+
         print("\n" + "=" * 50)
-
-
