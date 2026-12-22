@@ -1,6 +1,7 @@
 
 import time
 
+from core.errors import NoReplyError, ProvidersUnavailableError
 from core.logger import get_logger
 from database.performance import PerformanceStore
 
@@ -132,6 +133,7 @@ class ModelRouter:
         # if the previous session ended while the provider was failing.
         stats["consecutive_failures"] = 0
         stats["next_retry_time"] = 0
+        stats["last_error"] = None
         stats["failure_score"] = 0.0
         stats["score_updated_at"] = self.clock()
 
@@ -255,7 +257,40 @@ class ModelRouter:
 
     def ask(self, message, history=None):
 
+        try:
+            return self.request(message, history)
+
+        except ProvidersUnavailableError as error:
+            return str(error)
+
+    def _unavailable_error(self, no_reply):
+
+        # A provider that answered without text is working, so that is
+        # the useful thing to report, and there is nothing to wait for.
+        if no_reply is not None:
+            return ProvidersUnavailableError(no_reply)
+
+        if not self.providers:
+            return ProvidersUnavailableError()
+
+        preferred = max(
+            self.providers,
+            key=lambda name: self.providers[name]["priority"]
+        )
+
+        return ProvidersUnavailableError(
+            self.performance[preferred]["last_error"],
+            min(
+                self.get_cooldown_remaining(name)
+                for name in self.providers
+            )
+        )
+
+    def request(self, message, history=None):
+        """Like ask(), but raises ProvidersUnavailableError on failure."""
+
         attempted = set()
+        no_reply = None
 
         while True:
 
@@ -292,6 +327,7 @@ class ModelRouter:
                 stats["success_count"] += 1
                 stats["consecutive_failures"] = 0
                 stats["next_retry_time"] = 0
+                stats["last_error"] = None
 
                 self._record_outcome(stats, False, self.clock())
 
@@ -305,7 +341,19 @@ class ModelRouter:
 
                 return response
 
+            except NoReplyError as error:
+
+                no_reply = no_reply or error
+
+                logger.warning(
+                    "Provider %s returned no text: %s",
+                    provider_name,
+                    error
+                )
+
             except Exception as error:
+
+                stats["last_error"] = error
 
                 now = self.clock()
 
@@ -348,7 +396,7 @@ class ModelRouter:
 
         logger.error("All AI providers are currently unavailable.")
 
-        return "All AI providers are currently unavailable."
+        raise self._unavailable_error(no_reply)
 
     def close(self):
 

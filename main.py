@@ -1,6 +1,7 @@
 
 import sys
 
+from core.errors import MissingApiKeyError
 from core.router import JarvisRouter
 from core.logger import get_logger
 
@@ -16,11 +17,6 @@ def main():
 
     logger.info("J.A.R.V.I.S startup initiated.")
 
-    print("=" * 45)
-    print("          J.A.R.V.I.S ONLINE")
-    print("=" * 45)
-    print("Type 'exit' to shut down.\n")
-
     jarvis = None
 
     try:
@@ -28,6 +24,11 @@ def main():
         jarvis = JarvisRouter()
 
         logger.info("J.A.R.V.I.S is now online.")
+
+        print("=" * 45)
+        print("          J.A.R.V.I.S ONLINE")
+        print("=" * 45)
+        print("Type 'exit' to shut down.\n")
 
         while True:
 
@@ -52,6 +53,13 @@ def main():
         logger.warning("J.A.R.V.I.S interrupted by user.")
 
         print("\nJ.A.R.V.I.S: Goodbye.")
+
+    except MissingApiKeyError:
+
+        logger.error("Gemini API key is missing.")
+
+        print("مفتاح Gemini غير موجود. أضف GEMINI_API_KEY في ملف .env.")
+        print("Gemini API key is missing. Add GEMINI_API_KEY to the .env file.")
 
     except Exception:
 
